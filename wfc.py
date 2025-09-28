@@ -1,216 +1,171 @@
 """
 Wave Function Collapse (WFC) Algorithm Implementation
 
-This module provides a generic implementation of the Wave Function Collapse algorithm,
-which is useful for constraint satisfaction problems and procedural generation.
-
-The WFC algorithm works by:
-1. Starting with a grid where each cell has multiple possible states
-2. Iteratively collapsing cells to a single state (lowest entropy first)
-3. Propagating constraints to affected cells
-4. Backtracking when contradictions occur
+Generic implementation of the WFC constraint satisfaction algorithm.
+Maintains a grid where cells have multiple possible states, then iteratively
+collapses them using minimum entropy heuristic and constraint propagation.
 
 Classes:
-    Cell: Represents a cell with possible options/states
-    Constraint: Protocol defining constraint propagation behavior
-    WaveFunctionCollapse: Main algorithm implementation
+    Cell[T]: Represents a cell with multiple possible states
+    Constraint[T]: Protocol defining constraint propagation behavior
+    WaveFunctionCollapse[T]: Main algorithm implementation
 
-Author: Vighnesh Nayak
+Example:
+    ```python
+    grid = [[Cell({1, 2, 3}) for _ in range(3)] for _ in range(3)]
+    wfc = WaveFunctionCollapse(grid, MyConstraint())
+    if wfc.collapse():
+        result = wfc.collapsedGrid()
+    ```
 """
 
 import random
 from collections import defaultdict
 from typing import Protocol
+from copy import deepcopy
 
 
 class Cell[T]:
     """
-    Represents a cell in the WFC grid that can hold multiple possible states.
-
-    Each cell maintains a set of possible options (states) that it can collapse to.
-    As the algorithm progresses, constraints reduce the number of options until
-    the cell collapses to a single state.
-
-    Type Parameters:
-        T: The type of values this cell can contain
+    Represents a cell with multiple possible states.
 
     Attributes:
-        options (set[T]): Set of possible values this cell can have
+        options (set[T]): Possible values for this cell
+        collapsed (bool): Whether cell has single value
+
+    Properties:
+        entropy: Number of possible states
     """
 
     def __init__(self, options: set[T]) -> None:
-        """
-        Initialize a cell with a set of possible options.
-
-        Args:
-            options: Set of possible values this cell can contain
-        """
+        """Initialize cell with possible options."""
         self.options = options
+        self.collapsed = False
 
 
 class Constraint[T](Protocol):
     """
-    Protocol defining the interface for constraint implementations in WFC.
+    Protocol for implementing constraint propagation.
 
-    Constraints define the rules that govern how values propagate through the grid
-    and which cells are affected when a cell collapses to a specific value.
-
-    Type Parameters:
-        T: The type of values in the grid cells
+    Defines how constraints are applied when cells collapse and
+    how to backtrack when contradictions occur.
     """
 
-    def getEffectedIndices(
-        self, row: int, col: int, val: T, grid: list[list[Cell[T]]]
-    ) -> set[tuple[int, int]]:
+    def propagate(
+        self,
+        idx: tuple[int, int],
+        val: T,
+        setIdxs: set[tuple[int, int]],
+        grid: list[list[Cell[T]]],
+    ) -> dict[tuple[int, int], set[T]]:
         """
-        Determine which cells are affected by setting a value at the given position.
+        Apply constraints after a cell is collapsed to a value.
 
         Args:
-            row: Row index of the cell being collapsed
-            col: Column index of the cell being collapsed
-            val: Value being assigned to the cell
-            grid: Current state of the WFC grid
+            idx: Coordinates of collapsed cell
+            val: Value the cell was collapsed to
+            setIdxs: Set of already collapsed cell coordinates
+            grid: Current grid state
 
         Returns:
-            Set of (row, col) tuples representing affected cell indices
-        """
-        ...
-
-    def propagate(
-        self, idxs: set[tuple[int, int]], val: T, grid: list[list[Cell[T]]]
-    ) -> None:
-        """
-        Apply constraint propagation to affected cells.
-
-        This method removes invalid options from cells affected by the constraint
-        when a value is assigned to a cell.
-
-        Args:
-            idxs: Set of cell indices affected by the constraint
-            val: Value that was assigned, triggering the constraint
-            grid: Current state of the WFC grid
-        """
-        ...
-
-    def backtrack(
-        self, idxs: set[tuple[int, int]], val: T, grid: list[list[Cell[T]]]
-    ) -> None:
-        """
-        Reverse constraint propagation during backtracking.
-
-        This method restores options to cells that were removed during
-        constraint propagation, used when backtracking from failed branches.
-
-        Args:
-            idxs: Set of cell indices to restore options to
-            val: Value to restore to the affected cells
-            grid: Current state of the WFC grid
+            Dict mapping cell coordinates to sets of values to remove
         """
         ...
 
 
 class WaveFunctionCollapse[T]:
     """
-    Main implementation of the Wave Function Collapse algorithm.
+    Main WFC algorithm implementation with backtracking.
 
-    This class manages the WFC process by maintaining a grid of cells with multiple
-    possible states and iteratively collapsing them to single states while respecting
-    constraints. The algorithm uses entropy (number of possible states) to guide
-    the collapse order and employs backtracking when contradictions arise.
-
-    Type Parameters:
-        T: The type of values stored in grid cells
+    Uses minimum entropy heuristic to select cells for collapse and
+    systematically explores the solution space with backtracking.
 
     Attributes:
-        grid (list[list[Cell[T]]]): 2D grid of cells to be collapsed
-        indexes (set[tuple[int, int]]): Set of uncollapsed cell indices
-        constraint (Constraint[T]): Constraint implementation for propagation
-        collapsed (bool): Whether the entire grid has been successfully collapsed
+        grid: 2D grid of cells
+        constraint: Constraint implementation for propagation rules
+        collapsed: Whether grid has been successfully collapsed
     """
 
     def __init__(self, grid: list[list[Cell[T]]], constraint: Constraint[T]) -> None:
-        """
-        Initialize the WFC algorithm with a grid and constraint.
-
-        Args:
-            grid: 2D grid of cells, each containing multiple possible options
-            constraint: Constraint implementation defining propagation rules
-        """
+        """Initialize the WFC algorithm with a grid and constraint."""
         self.grid = grid
-        self.indexes: set[tuple[int, int]] = set()
         self.constraint = constraint
-        for i in range(len(grid)):
-            for j in range(len(grid[0])):
-                self.indexes.add((i, j))
         self.collapsed = False
 
-    def getCandidate(self) -> tuple[int, int]:
-        """
-        Select the next cell to collapse based on minimum entropy principle.
+    def getRemIdxs(self, setIdxs: set[tuple[int, int]]) -> set[tuple[int, int]]:
+        idxs: set[tuple[int, int]] = set()
+        for i in range(len(self.grid)):
+            for j in range(len(self.grid[0])):
+                if (i, j) not in setIdxs:
+                    idxs.add((i, j))
+        return idxs
 
-        The WFC algorithm prioritizes cells with the fewest remaining options
-        (lowest entropy) to minimize branching factor and improve efficiency.
-        When multiple cells have the same minimum entropy, one is chosen randomly.
-
-        Returns:
-            Tuple of (row, col) indices for the cell to collapse next
-        """
+    def getCandidate(self, setIdxs: set[tuple[int, int]]) -> tuple[int, int]:
+        """Select next cell to collapse using minimum entropy heuristic."""
         counter: dict[int, list[tuple[int, int]]] = defaultdict(list)
-        for i, j in self.indexes:
+        avail_idxs = self.getRemIdxs(setIdxs)
+        if len(avail_idxs) == 0:
+            return (-1, -1)
+        for i, j in avail_idxs:
             counter[len(self.grid[i][j].options)].append((i, j))
         min_entropy = min(counter.keys())
         pos_candidates = counter[min_entropy]
         return random.choice(pos_candidates)
 
+    def update(self, changes: dict[tuple[int, int], set[T]]) -> None:
+        for (i, j), opts in changes.items():
+            self.grid[i][j].options -= opts
+
+    def backtrack(self, changes: dict[tuple[int, int], set[T]]) -> None:
+        for (i, j), opts in changes.items():
+            self.grid[i][j].options |= opts
+
+    def addChanges(
+        self,
+        prev_changes: dict[tuple[int, int], set[T]],
+        new_changes: dict[tuple[int, int], set[T]],
+    ) -> dict[tuple[int, int], set[T]]:
+        combined_changes = deepcopy(prev_changes)
+        for (i, j), opts in new_changes.items():
+            if (i, j) in combined_changes:
+                combined_changes[(i, j)] |= opts
+            else:
+                combined_changes[(i, j)] = opts
+        return combined_changes
+
     def collapse(self) -> bool:
-        """
-        Perform the main WFC collapse operation.
-
-        This method implements the core WFC algorithm:
-        1. Check if all cells are collapsed (success condition)
-        2. Select candidate cell with minimum entropy
-        3. Try each possible value for the selected cell
-        4. Propagate constraints and recursively collapse
-        5. Backtrack if contradictions occur
-
-        Returns:
-            True if the grid was successfully collapsed, False if backtracking is needed
-        """
-        if len(self.indexes) == 0:
-            self.collapsed = True
-            return True
-
-        ci, cj = self.getCandidate()
-        self.indexes.remove((ci, cj))
-        pos_values = list(self.grid[ci][cj].options)
-        random.shuffle(pos_values)
-
-        for val in pos_values:
-            self.grid[ci][cj].options = {val}
-            eff_idxs = self.constraint.getEffectedIndices(ci, cj, val, self.grid)
-            self.constraint.propagate(eff_idxs, val, self.grid)
-            if self.collapse():
+        """Execute WFC algorithm with backtracking. Returns True if solution found."""
+        stack = [({}, set())]
+        full_options = self.grid[0][0].options.copy()
+        while stack:
+            changes, setIdxs = stack.pop()
+            cur_changes = changes.copy()
+            self.update(cur_changes)
+            ci, cj = self.getCandidate(setIdxs)
+            if (ci, cj) == (-1, -1):
                 self.collapsed = True
                 return True
-            self.constraint.backtrack(eff_idxs, val, self.grid)
-
-        self.grid[ci][cj].options = set(pos_values)
-        self.indexes.add((ci, cj))
+            pos_values = list(self.grid[ci][cj].options)
+            if len(pos_values) == 0:
+                self.backtrack(cur_changes)
+                continue
+            random.shuffle(pos_values)
+            next_setIdxs = setIdxs.copy()
+            next_setIdxs.add((ci, cj))
+            for val in pos_values:
+                changes[(ci, cj)] = full_options - {val}
+                self.grid[ci][cj].options = {val}
+                state_change = self.constraint.propagate(
+                    (ci, cj), val, next_setIdxs, self.grid
+                )
+                new_changes = self.addChanges(changes, state_change)
+                stack.append((new_changes, next_setIdxs))
+            self.grid[ci][cj].options = set(pos_values)
+            self.backtrack(cur_changes)
         return False
 
     def collapsedGrid(self) -> list[list[T]]:
-        """
-        Extract the final collapsed grid values.
-
-        After successful collapse, each cell should contain exactly one option.
-        This method extracts those single values to create the final solved grid.
-
-        Returns:
-            2D list containing the collapsed values from each cell
-
-        Raises:
-            Exception: If called before the grid has been successfully collapsed
-        """
+        """Extract final collapsed grid values."""
         if not self.collapsed:
             raise Exception("Grid not collapsed yet")
         return [[list(cell.options)[0] for cell in row] for row in self.grid]
